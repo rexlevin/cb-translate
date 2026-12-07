@@ -1,5 +1,6 @@
 {
     "name": "cb-translate",
+    "displayName": "LingYi",
     "id": "com.github.rexlevin.cb-translate",
     "private": true,
     "version": "0.0.2",
