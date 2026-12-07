@@ -121,6 +121,10 @@ const ZOOM_STEP = 0.1
 // 生命周期
 // ---------------------------------------------------------------
 onMounted(async () => {
+    // 关闭握手：先注册退出请求监听，再声明前端已就绪（无未保存状态，收到请求直接关闭）
+    window.translate.onRequestClose(() => window.translate.performClose())
+    window.translate.closeReady()
+
     // 读取偏好与百度状态
     try {
         const settings = await window.translate.getSettings()

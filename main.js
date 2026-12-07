@@ -13,6 +13,11 @@ const path = require('path');
 const { doBaiduTranslate } = require('./engines/baidu');
 
 let mainWindow = null;
+// 关闭握手状态：forceClose 为 true 时直接放行窗口关闭；
+// rendererExitReady 表示前端已注册关闭请求监听（closeReady），
+// 为 false 时（白屏 / 加载失败 / 崩溃 / 页面重载中）关闭不依赖前端，由壳直接放行。
+let forceClose = false;
+let rendererExitReady = false;
 
 // 默认偏好
 const DEFAULT_PREFS = {
@@ -221,6 +226,27 @@ ipcMain.handle('translate.saveZoomLevel', (_e, level) => {
 });
 
 // ---------------------------------------------------------------------------
+// IPC: 关闭握手
+//
+// 窗口关闭不依赖前端可用性：
+//   - 前端注册监听后调用 closeHandlerReady 声明就绪
+//   - 就绪且渲染进程正常时，close 被拦截并向前端发 requestClose
+//   - 前端调用 performClose 置 forceClose 后真正关闭窗口
+// ---------------------------------------------------------------------------
+ipcMain.on('translate.closeHandlerReady', (event) => {
+    if (mainWindow && event.sender === mainWindow.webContents) rendererExitReady = true;
+});
+
+ipcMain.handle('translate.performClose', (event) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+        return { ok: false };
+    }
+    forceClose = true;
+    mainWindow.close();
+    return { ok: true };
+});
+
+// ---------------------------------------------------------------------------
 // IPC: misc
 // ---------------------------------------------------------------------------
 ipcMain.handle('translate.openExternal', (_e, url) => {
@@ -277,10 +303,30 @@ function createWindow() {
         mainWindow.loadFile(path.join(__dirname, 'build', 'index.html'));
     }
 
-    // 窗口关闭前保存窗口状态
-    mainWindow.on('close', () => {
+    // 新建窗口后重置关闭握手状态，并监听会令前端监听失效的事件
+    rendererExitReady = false;
+    forceClose = false;
+    mainWindow.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
+        // 仅跨文档导航（整页重载 / 重新加载 URL）会让前端监听失效；SPA 路由切换不重置
+        if (isMainFrame && !isInPlace) rendererExitReady = false;
+    });
+    mainWindow.webContents.on('did-fail-load', (_e, _code, _desc, _url, isMainFrame) => {
+        if (isMainFrame) rendererExitReady = false;
+    });
+    mainWindow.webContents.on('render-process-gone', () => { rendererExitReady = false; });
+
+    // 窗口关闭：先保存窗口状态，再按关闭握手协议决定是否需要前端确认
+    mainWindow.on('close', (event) => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
         const bounds = mainWindow.getBounds();
         winStateStore.set('bounds', bounds);
+        if (forceClose) return;
+        if (!rendererExitReady || mainWindow.webContents.isCrashed()) {
+            forceClose = true;
+            return;
+        }
+        event.preventDefault();
+        mainWindow.webContents.send('translate.requestClose');
     });
 
     // 缩放快捷键

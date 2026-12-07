@@ -14,6 +14,9 @@
  *   - setZoom(factor)              设置 webFrame 缩放
  *   - openExternal(url)            打开外部链接
  *   - notification(options)        系统通知
+ *   - closeReady()                 声明前端关闭监听已就绪
+ *   - performClose()               关闭握手回执：请求主进程真正关闭窗口
+ *   - onRequestClose(cb)           订阅主进程关闭请求
  *
  * - window.translateDB（历史记录，canbox.db 黑盒）
  *   - listHistory()                所有历史（倒序）
@@ -100,6 +103,15 @@ contextBridge.exposeInMainWorld('translate', {
         ipcRenderer.invoke('translate.notification', options).catch(err => {
             console.error('[cb-translate preload] 通知发送失败:', err);
         });
+    },
+
+    // 关闭握手：先 onRequestClose 注册监听，再 closeReady 声明前端已就绪
+    closeReady: () => ipcRenderer.send('translate.closeHandlerReady'),
+
+    performClose: () => ipcRenderer.invoke('translate.performClose'),
+
+    onRequestClose: (callback) => {
+        ipcRenderer.on('translate.requestClose', () => callback());
     }
 });
 
